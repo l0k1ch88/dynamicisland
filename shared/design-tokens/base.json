@@ -1,0 +1,20 @@
+{
+  "colors": {
+    "islandBackground": "#080808",
+    "primaryText": "#FFFFFF",
+    "secondaryText": "#A0A0A0",
+    "accent": "#70DCAF"
+  },
+  "dimensions": {
+    "compactHeight": 36,
+    "compactWidth": 180,
+    "expandedWidth": 320,
+    "contentPadding": 16
+  },
+  "motion": {
+    "expandDurationMs": 350,
+    "collapseDurationMs": 260,
+    "contentFadeMs": 150,
+    "alertDurationMs": 3000
+  }
+}

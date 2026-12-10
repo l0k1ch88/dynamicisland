@@ -1,0 +1,31 @@
+{
+  "name": "Charging transient restores media",
+  "status": "illustrative fixture; finalize typed contract in Phase 1",
+  "initialState": {
+    "primaryActivityId": "media:demo",
+    "activities": [
+      {
+        "id": "media:demo",
+        "priority": 50
+      }
+    ]
+  },
+  "steps": [
+    {
+      "input": {
+        "type": "power.changed",
+        "activityId": "power:charging",
+        "charging": true,
+        "priority": 60
+      },
+      "expectedPrimary": "power:charging"
+    },
+    {
+      "input": {
+        "type": "activity.expired",
+        "activityId": "power:charging"
+      },
+      "expectedPrimary": "media:demo"
+    }
+  ]
+}
