@@ -1,0 +1,16 @@
+.claude/settings.local.json
+.env
+.env.*
+secrets/
+*.jks
+*.keystore
+*.pfx
+*.p12
+local.properties
+**/bin/
+**/obj/
+**/build/
+.gradle/
+.idea/
+.vs/
+*.user
