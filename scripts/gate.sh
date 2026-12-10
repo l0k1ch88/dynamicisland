@@ -9,8 +9,9 @@
 #
 # Exit: 0 pass | 1 build/test failure (agent can fix) | 2 policy violation (a human decides)
 #
-# Which checks run depends on what the branch changed (apps/windows -> dotnet, apps/android -> Gradle,
-# shared/ -> both). Projects that do not exist yet (Phase 0) are reported and skipped, never counted as tested.
+# Which checks run depends on what the branch changed: each solution under apps/windows is built and tested with dotnet,
+# each Gradle project under apps/android with Gradle, and shared/ changes run all of them. Projects that do not exist
+# yet are reported and skipped, never counted as tested.
 # Device behaviour (overlay, focus, OEM quirks) cannot be gated here: it needs a person and a device (docs/TEST_PLAN.md).
 set -uo pipefail
 
@@ -29,7 +30,7 @@ done
 # Local toolchain paths. Read from origin/main, never from the branch under test, so a branch cannot run its own
 # shell code here (the gate itself is also always main's copy). No-op in CI: the paths don't exist.
 _env=$(git show origin/main:scripts/agents/env.sh 2>/dev/null) && eval "$_env"
-WIN_SLN=${WIN_SLN:-apps/windows/Island.sln}
+WIN_DIR=${WIN_DIR:-apps/windows}
 ANDROID_DIR=${ANDROID_DIR:-apps/android}
 VARIANT=${VARIANT:-Debug}
 MAX_LINES=${MAX_LINES:-800}                      # bigger agent diffs must be split
@@ -63,41 +64,48 @@ if [[ $MODE != main && $BRANCH == agent/* ]]; then
   fi
 fi
 
-# What to run. main mode and shared/ changes run everything that exists; otherwise only what the branch touched.
-RUN_WIN=0; RUN_AND=0
-if [[ $MODE == main ]] || grep -qE '^(shared/|scripts/gate\.sh)' <<< "$CHANGED"; then RUN_WIN=1; RUN_AND=1; fi
-grep -qE '^apps/windows/' <<< "$CHANGED" && RUN_WIN=1
-grep -qE '^apps/android/' <<< "$CHANGED" && RUN_AND=1
+# What to run. Every solution under apps/windows (*.sln) and every Gradle project under apps/android (a directory with
+# gradlew) is a unit: spikes each have their own. A unit runs when the branch touched its folder, or when --main or a
+# shared/ change asks for everything.
+ALL=0
+{ [[ $MODE == main ]] || grep -qE '^(shared/|scripts/gate\.sh)' <<< "$CHANGED"; } && ALL=1
+touched() {  # does the branch change anything under directory $1? Literal prefix match, no regex.
+  (( ALL )) && return 0
+  local f; while IFS= read -r f; do [[ $f == "$1"/* ]] && return 0; done <<< "$CHANGED"
+  return 1
+}
 
 ran=0
-echo "gate: mode=$MODE branch=$BRANCH base=${BASE:0:9} changed=$(grep -c . <<< "$CHANGED") windows=$RUN_WIN android=$RUN_AND"
+# No depth limit, so a nested project can never be skipped silently; build output folders are pruned.
+SLNS=$(find "$WIN_DIR" -name '*.sln' -not -path '*/node_modules/*' -not -path '*/bin/*' -not -path '*/obj/*' 2>/dev/null | sort)
+GRADLE_DIRS=$(find "$ANDROID_DIR" -name gradlew -not -path '*/build/*' -not -path '*/.gradle/*' -exec dirname {} \; 2>/dev/null | sort)
+echo "gate: mode=$MODE branch=$BRANCH base=${BASE:0:9} changed=$(grep -c . <<< "$CHANGED") all=$ALL solutions=$(grep -c . <<< "$SLNS") gradle=$(grep -c . <<< "$GRADLE_DIRS")"
 
-if (( RUN_WIN )); then
-  if [[ ! -f $WIN_SLN ]]; then
-    echo "GATE NOTE: $WIN_SLN does not exist yet: Windows build/tests NOT run"
-  elif ! command -v dotnet >/dev/null; then
-    fail "dotnet is not installed or not on PATH, but $WIN_SLN needs it (see HANDOFF.md)"
-  else
-    dotnet build "$WIN_SLN" -c "$VARIANT" --nologo || fail "dotnet build $WIN_SLN"
-    dotnet test "$WIN_SLN" -c "$VARIANT" --no-build --nologo || fail "dotnet test $WIN_SLN"
-    ran=1
+while IFS= read -r sln; do
+  [[ -z $sln ]] && continue
+  touched "$(dirname "$sln")" || continue
+  command -v dotnet >/dev/null || fail "dotnet is not installed or not on PATH, but $sln needs it (see docs/phase0/environment.md)"
+  dotnet build "$sln" -c "$VARIANT" --nologo || fail "dotnet build $sln"
+  dotnet test "$sln" -c "$VARIANT" --no-build --nologo || fail "dotnet test $sln"
+  ran=1
+done <<< "$SLNS"
+
+while IFS= read -r dir; do
+  [[ -z $dir ]] && continue
+  touched "$dir" || continue
+  case $MODE in
+    fast) TASKS=("test${VARIANT}UnitTest" "lint${VARIANT}") ;;
+    *)    TASKS=("assemble${VARIANT}" "test${VARIANT}UnitTest" "lint${VARIANT}") ;;
+  esac
+  ( cd "$dir" && G=./gradlew && { [[ -x $G ]] || G="sh ./gradlew"; } && $G "${TASKS[@]}" --continue --console=plain ) \
+    || fail "gradle ${TASKS[*]} in $dir"
+  ran=1
+done <<< "$GRADLE_DIRS"
+
+if (( ! ran )); then
+  if (( ALL )) || grep -qE '^apps/' <<< "$CHANGED"; then
+    echo "GATE NOTE: nothing under apps/ was built or tested (no solution or Gradle project covers the changed paths yet)"
   fi
 fi
-
-if (( RUN_AND )); then
-  G=./gradlew
-  if [[ ! -f $ANDROID_DIR/gradlew ]]; then
-    echo "GATE NOTE: $ANDROID_DIR/gradlew does not exist yet: Android build/tests NOT run"
-  else
-    case $MODE in
-      fast) TASKS=("test${VARIANT}UnitTest" "lint${VARIANT}") ;;
-      *)    TASKS=("assemble${VARIANT}" "test${VARIANT}UnitTest" "lint${VARIANT}") ;;
-    esac
-    ( cd "$ANDROID_DIR" && { [[ -x $G ]] || G="sh ./gradlew"; } && $G "${TASKS[@]}" --continue --console=plain ) \
-      || fail "gradle ${TASKS[*]} in $ANDROID_DIR"
-    ran=1
-  fi
-fi
-
-(( ran )) || echo "GATE NOTE: no project was built or tested (nothing changed that has a build yet). Only the policy checks ran."
+(( ran )) || echo "GATE NOTE: no project was built or tested. Only the policy checks ran."
 echo "GATE PASS"
