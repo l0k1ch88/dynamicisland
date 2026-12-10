@@ -69,11 +69,16 @@ fi
 # shared/ change asks for everything.
 ALL=0
 { [[ $MODE == main ]] || grep -qE '^(shared/|scripts/gate\.sh)' <<< "$CHANGED"; } && ALL=1
-touched() { (( ALL )) || grep -q "^$1/" <<< "$CHANGED"; }
+touched() {  # does the branch change anything under directory $1? Literal prefix match, no regex.
+  (( ALL )) && return 0
+  local f; while IFS= read -r f; do [[ $f == "$1"/* ]] && return 0; done <<< "$CHANGED"
+  return 1
+}
 
 ran=0
-SLNS=$(find "$WIN_DIR" -maxdepth 5 -name '*.sln' -not -path '*/node_modules/*' -not -path '*/bin/*' -not -path '*/obj/*' 2>/dev/null | sort)
-GRADLE_DIRS=$(find "$ANDROID_DIR" -maxdepth 5 -name gradlew -not -path '*/build/*' 2>/dev/null | sort | xargs -r -n1 dirname)
+# No depth limit, so a nested project can never be skipped silently; build output folders are pruned.
+SLNS=$(find "$WIN_DIR" -name '*.sln' -not -path '*/node_modules/*' -not -path '*/bin/*' -not -path '*/obj/*' 2>/dev/null | sort)
+GRADLE_DIRS=$(find "$ANDROID_DIR" -name gradlew -not -path '*/build/*' -not -path '*/.gradle/*' -exec dirname {} \; 2>/dev/null | sort)
 echo "gate: mode=$MODE branch=$BRANCH base=${BASE:0:9} changed=$(grep -c . <<< "$CHANGED") all=$ALL solutions=$(grep -c . <<< "$SLNS") gradle=$(grep -c . <<< "$GRADLE_DIRS")"
 
 while IFS= read -r sln; do

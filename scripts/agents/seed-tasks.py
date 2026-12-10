@@ -22,7 +22,7 @@ sys.stdout.reconfigure(encoding="utf-8") if hasattr(sys.stdout, "reconfigure") e
 
 
 def parse(path):
-    lines = path.read_text(encoding="utf-8").splitlines()
+    lines = path.read_text(encoding="utf-8-sig").splitlines()  # -sig: tolerate a byte order mark
     m = re.match(r"#\s+(T-\d+)\s+(.+)", lines[0] if lines else "")
     if not m:
         raise ValueError(f"{path}: first line must be '# T-NNN Title'")
@@ -31,9 +31,13 @@ def parse(path):
     if head is None:
         raise ValueError(f"{path}: no 'Agent:' header line")
     fields = {}
+    known = {"agent", "depends on", "phase", "prio", "owns"}
     for part in re.split(r"\s\|\s", head):
         k, _, v = part.partition(":")
-        fields[k.strip().lower()] = v.strip()
+        k = k.strip().lower()
+        if k not in known:  # a misspelt key (for example 'Depends:') must not silently drop its value
+            raise ValueError(f"{path}: unknown header key {k!r}; use one of {sorted(known)}")
+        fields[k] = v.strip()
     deps = [] if fields.get("depends on", "none").lower().startswith("none") else re.findall(r"T-\d+", fields["depends on"])
     owns = re.findall(r"`([^`]+)`", fields.get("owns", ""))
     accept = next((l[len("Accept:"):].strip() for l in lines[:8] if l.startswith("Accept:")), "")
@@ -41,8 +45,8 @@ def parse(path):
         raise ValueError(f"{path}: no backticked globs in 'Owns:'")
     if not accept:
         raise ValueError(f"{path}: no 'Accept:' line")
-    return {"id": tid, "title": title, "agent": fields.get("agent", "any").split()[0], "deps": deps, "owns": owns,
-            "prio": fields.get("prio", "5").split()[0], "accept": accept, "spec": path.as_posix()}
+    return {"id": tid, "title": title, "agent": (fields.get("agent") or "any").split()[0], "deps": deps, "owns": owns,
+            "prio": (fields.get("prio") or "5").split()[0], "accept": accept, "spec": path.as_posix()}
 
 
 def main():
@@ -50,11 +54,14 @@ def main():
     ap.add_argument("specs", nargs="+", type=Path)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
-    tasks = sorted((parse(p) for p in a.specs if p.name != "_TEMPLATE.md"), key=lambda t: t["id"])
+    try:
+        tasks = sorted((parse(p) for p in a.specs if p.name != "_TEMPLATE.md"), key=lambda t: t["id"])
+    except ValueError as e:
+        sys.exit(f"seed-tasks: {e}")
     ids = {t["id"] for t in tasks}
     for t in tasks:
         for d in t["deps"]:
-            if d not in ids and not a.dry_run:
+            if d not in ids:
                 print(f"note: {t['id']} depends on {d}, which is not in this run (fine if it is already on the board)")
     added = skipped = 0
     for t in tasks:
