@@ -24,9 +24,11 @@ Claiming is atomic (a mkdir mutex plus atomic file replace), so two agents can n
    (creates worktrees `bot`, `claude-1`, `codex-1` next to the repo and installs the scripts into the board directory).
    Re-run it after you change anything in `scripts/agents/`.
 4. `python scripts/agents/dashboard.py` and open http://127.0.0.1:8765/
-5. Copy `docs/tasks/_TEMPLATE.md` to `docs/tasks/T-001.md`, merge it to `main`, then add it to the board
-   (the command is in the template's comment) or from a shell:
-   `bash -c 'source scripts/agents/common.sh; board list'`.
+5. Write a spec from `docs/tasks/_TEMPLATE.md` (`docs/tasks/T-NNN.md`) and merge it to `main`: agents read specs from
+   `main`. Its header lines (Agent, Depends on, Prio, Owns, Accept) are the board entry, so add it with
+   `python scripts/agents/seed-tasks.py docs/tasks/T-NNN.md` (several files at once are fine, `--dry-run` previews,
+   tasks already on the board are skipped). Check with `bash -c 'source scripts/agents/common.sh; board list'`.
+   Phase 0 is already split into T-001 to T-016: see `docs/phase0/README.md` for the rules and requirement IDs.
 
 Use **Start now** on a task in the dashboard to run an agent loop for just that task, or start loops yourself:
 `bash "$(git rev-parse --git-common-dir)/agent-board/bin/agent-loop.sh" claude-1 claude`.
@@ -38,8 +40,8 @@ Use **Start now** on a task in the dashboard to run an agent loop for just that 
 - **Phase gates stay yours.** Only add tasks for the phase that `HANDOFF.md` says is current.
 - `scripts/gate.sh` is the referee and always runs from `origin/main`. It rejects agent branches that edit protected
   files (`scripts/`, `.github/`, `.githooks/`, `.claude/`, `CLAUDE.md`), delete or skip tests, touch files outside
-  `owns`, or exceed 800 changed lines. It builds and tests only the stacks that exist (`apps/windows` via `dotnet`,
-  `apps/android` via Gradle) and prints `GATE NOTE` for anything it had to skip. A skipped check is not a pass.
+  `owns`, or exceed 800 changed lines. It builds and tests every solution under `apps/windows` (`dotnet`) and every Gradle project under
+  `apps/android` that the branch touched (all of them for `--main` or a `shared/` change) and prints `GATE NOTE` for anything it had to skip. A skipped check is not a pass.
 - The gate cannot verify overlay behaviour on a device. Agents list those items as **unverified** in `RESULT.md`
   and a person checks them (see `docs/TEST_PLAN.md`).
 - Subscription auth only: the scripts unset `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` so the CLIs do not bill an API key.
